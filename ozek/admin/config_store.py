@@ -13,6 +13,7 @@ from ..config import (
     bundled_example_path,
     config_search_paths,
     load_config,
+    user_config_path,
 )
 from ..profiles import PROFILE_ALIASES, PROFILES
 
@@ -49,10 +50,11 @@ def is_example(path: Optional[Path]) -> bool:
 
 
 def writable_path(cfg: OzekConfig) -> Path:
-    """Where saves go: the active file, or ``./ozek.yml`` when running on the example."""
+    """Where saves go: the active file, or ``~/.config/ozek/ozek.yml`` when running on the
+    bundled example (so the config doesn't depend on the folder the server started in)."""
     if cfg.path is not None and not is_example(cfg.path):
         return cfg.path
-    return Path.cwd() / "ozek.yml"
+    return user_config_path()
 
 
 # ----- validation ---------------------------------------------------------
@@ -300,7 +302,7 @@ class ConfigStore:
         if src is not None and src.is_file():
             header = leading_comments(src.read_text(encoding="utf-8"))
         if is_example(src):
-            header = "# Local Ozek config (written by the web UI; gitignored)."
+            header = "# Personal Ozek config (written by the web UI)."
         return self.save_text(dump_yaml(data, header))
 
     def _data(self) -> dict[str, Any]:

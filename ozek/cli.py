@@ -233,6 +233,23 @@ def cmd_config(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_init(args: argparse.Namespace) -> int:
+    from pathlib import Path
+
+    from .config import bundled_example_path, user_config_path
+
+    src = bundled_example_path(args.template)
+    dest = Path(args.path).expanduser() if args.path else user_config_path()
+    if dest.exists() and not args.force:
+        print(f"{dest} already exists (use --force to overwrite)", file=sys.stderr)
+        return 1
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    print(f"wrote {dest} (from {src.name})")
+    print("next: ozek-server --open   (edit presets in the web UI → Config)")
+    return 0
+
+
 def cmd_cancel(_: argparse.Namespace) -> int:
     runtime.cancel()
     print(json.dumps({"ok": True, "busy": runtime.busy}, ensure_ascii=False))
@@ -348,6 +365,12 @@ def main(argv: list[str] | None = None) -> int:
         help="do not error if no config file is found",
     )
     cf.set_defaults(func=cmd_config)
+
+    ini = sub.add_parser("init", help="create a personal config (~/.config/ozek/ozek.yml)")
+    ini.add_argument("--template", choices=["ozek", "llmjp"], default="ozek", help="starter presets")
+    ini.add_argument("--path", default=None, help="write here instead (e.g. ./ozek.yml)")
+    ini.add_argument("--force", action="store_true", help="overwrite an existing file")
+    ini.set_defaults(func=cmd_init)
 
     c = sub.add_parser(
         "cancel", help="request cancel of in-process generate (same process)"

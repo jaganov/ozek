@@ -17,7 +17,7 @@ from ..config import OzekConfig, load_config, resolve_model_from_config
 from ..profiles import DEFAULT_PROFILE_ID, PROFILE_ALIASES, list_profiles, resolve_model
 from ..runtime import BusyError, runtime
 from . import defaults, hub, models
-from .config_store import ConfigStore, models_dir_for
+from .config_store import ConfigStore, is_example, models_dir_for, writable_path
 from .jobs import Job, convert_cmd, jobs, worker_cmd
 from .logbuf import log, logs
 from .system import system_info, total_memory_bytes
@@ -128,6 +128,8 @@ class AdminAPI:
             "loading": self.loading,
             "config": {
                 "path": str(self.cfg.path) if self.cfg.path else None,
+                "is_example": is_example(self.cfg.path),
+                "write_path": str(writable_path(self.cfg)),
                 "default_profile": self.cfg.default_profile,
                 "default_model": self.cfg.default_model,
                 "presets": len(self.cfg.presets),
@@ -557,4 +559,14 @@ class AdminAPI:
         from ..config import package_root
 
         p = package_root() / "README.md"
-        return {"markdown": p.read_text(encoding="utf-8") if p.is_file() else ""}
+        if p.is_file():
+            text = p.read_text(encoding="utf-8")
+        else:
+            # installed package: README ships as the long description
+            try:
+                from importlib.metadata import metadata
+
+                text = str(metadata("ozek").get_payload() or "")
+            except Exception:  # noqa: BLE001
+                text = ""
+        return {"markdown": text.replace("assets/ozek-icon-256.png", "/ui/icon-96.png")}

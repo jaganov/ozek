@@ -22,14 +22,15 @@ One model slot, served over a local HTTP API (OpenAI-compatible chat + a simple 
 ## Quick start
 
 ```bash
-git clone https://github.com/jaganov/ozek.git
-cd ozek
-python3 -m pip install -e .
+brew install pipx                                   # once
+pipx install git+https://github.com/jaganov/ozek.git
 
-ozek-server
+ozek-server --open                                  # → http://127.0.0.1:8787/ui/
 ```
 
-Open **http://127.0.0.1:8787/ui/** → **Hugging Face** → search or paste a model link → **Download** (or **Download & convert** for non-MLX checkpoints). A preset with sensible defaults is created for you; tweak it under **Config**.
+In the web UI: **Hugging Face** → search or paste a model link → **Download** (or **Download & convert** for non-MLX checkpoints). A preset with sensible defaults is created for you in `~/.config/ozek/ozek.yml`; tweak it under **Config**.
+
+Update with `pipx upgrade ozek`. `pipx` keeps Ozek in its own environment (Homebrew's Python refuses plain `pip install`); `uv tool install git+https://github.com/jaganov/ozek.git` works too. On first start nothing is downloaded until you pick a model.
 
 Then call it like any OpenAI-style endpoint:
 
@@ -101,8 +102,9 @@ On a 16 GB Mac, prefer 4-bit for 7–9B models; 8-bit for small models or qualit
 Config is YAML with named **presets** (model + sampling + output options). Edit it in the UI or by hand.
 
 ```bash
-cp configs/ozek.example.yml ozek.yml     # personal, gitignored
-ozek config -v                           # show what's resolved
+ozek init                          # → ~/.config/ozek/ozek.yml (starter presets)
+ozek init --template llmjp         # LLM-jp thinking presets instead
+ozek config -v                     # show what's resolved
 ozek run summarize --prompt "KV cache in local LLMs"
 ```
 
@@ -123,15 +125,13 @@ presets:
 
 Preset keys: `model`, `profile`, `system`, `max_tokens`, `temperature`, `top_p`, `top_k`, `min_p`, `repetition_penalty`, `stop`, `think`, `final_only`, `reasoning_effort`, `stop_after_final`, `max_context_tokens`, `response_format`, `schema`, `timeout_s`, `seed`, `json_retries` (each is explained in the UI's Help page).
 
-| File | In git? | Role |
-|---|---|---|
-| `configs/ozek.example.yml` | yes | Get-started default (Qwen) |
-| `configs/llmjp.example.yml` | yes | LLM-jp presets |
-| `configs/local.example.yml` | yes | Template for machine-local paths |
-| `ozek.yml` / `ozek.local.yml` / `configs/local.yml` | no | Your config — absolute paths are fine here |
-| `~/.config/ozek/ozek.yml` | — | User-wide config |
+| File | Role |
+|---|---|
+| `~/.config/ozek/ozek.yml` | **Your config** (`ozek init`, or created by the UI on first save) |
+| `./ozek.yml` / `./ozek.local.yml` | Per-project override, found first when you start in that folder (gitignored here) |
+| `ozek/configs/ozek.example.yml` · `llmjp.example.yml` | Bundled starters (Qwen · LLM-jp), used until you have your own |
 
-Search order: `--config` → `$OZEK_CONFIG` → `./ozek.local.yml` → `./ozek.yml` → `./configs/local.yml` → `~/.config/ozek/ozek.yml` → `configs/ozek.example.yml`. If only the example is found, the UI saves to `./ozek.yml`.
+Search order: `--config` → `$OZEK_CONFIG` → `./ozek.local.yml` → `./ozek.yml` → `./configs/local.yml` → `~/.config/ozek/ozek.yml` → bundled example. Each save keeps a backup in `.ozek-backups/` next to the file.
 
 ### Built-in profiles (16 GB Mac)
 
@@ -231,7 +231,7 @@ print(result.parse_error)  # None when parsing succeeded
 MLX packs on the Hub: [`andeniel/llm-jp-4.1-8b-thinking-4bit-mlx`](https://huggingface.co/andeniel/llm-jp-4.1-8b-thinking-4bit-mlx) · [`…-8bit-mlx`](https://huggingface.co/andeniel/llm-jp-4.1-8b-thinking-8bit-mlx). Or convert the official [`llm-jp/llm-jp-4.1-8b-thinking`](https://huggingface.co/llm-jp/llm-jp-4.1-8b-thinking) yourself (UI: paste the link → Download & convert).
 
 ```bash
-cp configs/llmjp.example.yml ozek.yml
+ozek init --template llmjp
 ozek generate --profile llmjp41-8b-thinking-4bit --prompt "こんにちは"
 ozek run llmjp-short --prompt "空は青い？"
 ```
@@ -252,6 +252,9 @@ Single stream, warm runs on one machine; quantization, templates and samplers di
 ## Development
 
 ```bash
+git clone https://github.com/jaganov/ozek.git && cd ozek
+python3 -m pip install -e .        # editable install; ozek-server now runs from this checkout
+
 # Offline tests (CI runs these on Python 3.11–3.13 with PyYAML only — no MLX, no downloads)
 python -m unittest discover -s tests -p 'test_unit.py'
 python -m unittest discover -s tests -p 'test_admin.py'

@@ -17,7 +17,7 @@ venv/
 htmlcov/
 *.whl
 
-# Personal machine config (Hub defaults live in configs/*.example.yml)
+# Personal config (bundled examples live in ozek/configs/*.example.yml)
 ozek.yml
 ozek.yaml
 ozek.local.yml

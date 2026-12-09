@@ -45,4 +45,4 @@ include = ["ozek*"]
 license-files = ["LICENSE"]
 
 [tool.setuptools.package-data]
-ozek = ["webui_dist/*", "webui_dist/assets/*"]
+ozek = ["webui_dist/*", "webui_dist/assets/*", "configs/*.yml"]

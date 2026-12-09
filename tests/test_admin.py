@@ -20,7 +20,7 @@ from ozek.admin.defaults import memory_fit, slugify, suggest_conversion, suggest
 from ozek.admin.hub import parse_repo_ref, plan_files
 from ozek.admin.jobs import convert_cmd
 from ozek.admin.models import delete_local, inspect_dir, kv_bytes_per_token, quant_info
-from ozek.config import load_config
+from ozek.config import bundled_example_path, load_config, user_config_path
 
 GB = 1024**3
 
@@ -231,8 +231,22 @@ class TestConfigStore(unittest.TestCase):
             example = Path(d) / "ozek.example.yml"
             example.write_text("presets: {}\n", encoding="utf-8")
             store = ConfigStore(load_config(example))
-            self.assertEqual(store.path.name, "ozek.yml")
-            self.assertNotEqual(store.path, example)
+            self.assertEqual(store.path, user_config_path())
+
+    def test_bundled_templates_and_init(self) -> None:
+        import contextlib
+        import io
+
+        from ozek.cli import main
+
+        for t in ("ozek", "llmjp"):
+            self.assertTrue(load_config(bundled_example_path(t)).presets, t)
+        with tempfile.TemporaryDirectory() as d:
+            dest = Path(d) / "sub" / "ozek.yml"
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(main(["init", "--template", "llmjp", "--path", str(dest)]), 0)
+                self.assertEqual(main(["init", "--path", str(dest)]), 1)
+            self.assertIn("llmjp-short", load_config(dest).presets)
 
     def test_models_dir_relative_to_config(self) -> None:
         with tempfile.TemporaryDirectory() as d:

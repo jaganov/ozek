@@ -28,6 +28,7 @@ import signal
 import sys
 import threading
 import uuid
+import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Optional
@@ -35,6 +36,7 @@ from urllib.parse import urlparse
 
 from ._version import __version__
 from .admin.api import AdminAPI, ApiError
+from .admin.config_store import is_example
 from .admin.jobs import jobs
 from .admin.logbuf import log
 from .config import (
@@ -556,6 +558,7 @@ def main(argv: list[str] | None = None) -> None:
         default=os.environ.get("OZEK_ADMIN_TOKEN"),
         help="require this token for /api (needed when binding to a non-loopback host)",
     )
+    p.add_argument("--open", action="store_true", help="open the web UI in the browser")
     args = p.parse_args(argv)
 
     _CONFIG = load_config(args.config)
@@ -592,8 +595,14 @@ def main(argv: list[str] | None = None) -> None:
     # `kill` sends SIGTERM: stop cleanly and cancel download / convert subprocesses.
     signal.signal(signal.SIGTERM, lambda *_: _shutdown())
 
+    # First run (only the bundled example config): don't pull a default model from the
+    # Hub unasked; the UI offers "Add model" instead. /v1 still loads lazily on demand.
+    first_run = _UI_ENABLED and is_example(_CONFIG.path) and not (args.model or args.profile)
+
     preload_id: Optional[str] = None
-    if not args.no_preload:
+    if first_run and not args.no_preload:
+        log("no personal config yet — add a model in the web UI (or run: ozek init)")
+    elif not args.no_preload:
         model, profile = resolve_model_from_config(
             _CONFIG, model=args.model, profile=args.profile
         )
@@ -616,6 +625,8 @@ def main(argv: list[str] | None = None) -> None:
         log(f"Web UI: http://{ui_host}:{port}/ui/")
         if not _BIND_LOOPBACK and not _ADMIN_TOKEN:
             log("admin API disabled on non-loopback bind (pass --admin-token)", level="warn")
+        if args.open:
+            threading.Timer(0.5, webbrowser.open, args=(f"http://{ui_host}:{port}/ui/",)).start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

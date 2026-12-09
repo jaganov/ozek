@@ -1,16 +1,15 @@
-# Ozek get-started config (safe to commit — Hub model ids only).
+# Ozek get-started config (Hub model ids only).
 #
-# Personal overrides (gitignored — copy then edit):
-#   cp configs/ozek.example.yml ozek.yml
-#   # or: cp configs/ozek.example.yml ozek.local.yml
+# Make it yours:  ozek init            → ~/.config/ozek/ozek.yml
+#   (or copy this file to ./ozek.yml in a project; both are personal)
 #
 # Search order: --config → $OZEK_CONFIG → ./ozek.local.yml → ./ozek.yml
-#               → ~/.config/ozek/ozek.yml → this example (bundled fallback)
+#               → ./configs/local.yml → ~/.config/ozek/ozek.yml → this example
 #
 # Usage:
 #   ozek generate --prompt "Hi"
 #   ozek run summarize --prompt "..."
-#   ozek-server
+#   ozek-server --open
 
 default_profile: qwen25-3b-4bit
 

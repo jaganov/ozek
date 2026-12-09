@@ -88,6 +88,11 @@ async function cancelJob(id: string) {
 
   <div v-if="!s" class="card empty">Connecting to ozek-server…</div>
   <template v-else>
+    <div v-if="s.config.is_example && !rt?.ready && !s.loading" class="callout" style="margin-bottom: 16px">
+      <strong>Welcome to Ozek.</strong> No model yet — open
+      <RouterLink to="/hub">Hugging Face</RouterLink>, search or paste a model link, and download it. A preset with
+      suggested defaults is created for you in <code class="mono">{{ s.config.write_path }}</code>.
+    </div>
     <div class="grid grid-4">
       <div class="card">
         <div class="stat-label">Runtime</div>

@@ -7,7 +7,10 @@ Search order for config file (first hit wins):
   4. ``./ozek.yml`` then ``./ozek.yaml``              (personal, gitignored)
   5. ``./configs/local.yml`` then ``./configs/local.yaml``
   6. ``~/.config/ozek/ozek.yml`` then ``~/.config/ozek/ozek.yaml``
-  7. bundled ``configs/ozek.example.yml`` (repo get-started fallback)
+  7. bundled ``ozek/configs/ozek.example.yml`` (get-started fallback)
+
+``ozek init`` copies an example to ``~/.config/ozek/ozek.yml``; the web UI saves
+there too when only the bundled example is active.
 """
 
 from __future__ import annotations
@@ -49,12 +52,21 @@ PRESET_KEYS = frozenset(
 
 
 def package_root() -> Path:
-    """Repo / install root that contains ``configs/`` (parent of the ``ozek`` package)."""
+    """Parent of the ``ozek`` package (the repo root for a source checkout)."""
     return Path(__file__).resolve().parent.parent
 
 
-def bundled_example_path() -> Path:
-    return package_root() / "configs" / "ozek.example.yml"
+def bundled_configs_dir() -> Path:
+    return Path(__file__).resolve().parent / "configs"
+
+
+def bundled_example_path(template: str = "ozek") -> Path:
+    return bundled_configs_dir() / f"{template}.example.yml"
+
+
+def user_config_path() -> Path:
+    """Default personal config: ``~/.config/ozek/ozek.yml``."""
+    return Path.home() / ".config" / "ozek" / "ozek.yml"
 
 
 @dataclass
@@ -156,7 +168,7 @@ def load_config(path: Optional[str | Path] = None, *, required: bool = False) ->
         if required:
             raise FileNotFoundError(
                 "no ozek.yml found (cwd, $OZEK_CONFIG, ~/.config/ozek/, "
-                "or configs/ozek.example.yml)"
+                "or the bundled example); create one with: ozek init"
             )
         return OzekConfig(path=None, raw={})
 

@@ -162,6 +162,8 @@ export interface StatusResponse {
   loading: string | null
   config: {
     path: string | null
+    is_example: boolean
+    write_path: string
     default_profile: string | null
     default_model: string | null
     presets: number

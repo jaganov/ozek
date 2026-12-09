@@ -1,11 +1,8 @@
 # Optional LLM-jp 4.1 Thinking presets (Hub MLX packs — no local absolute paths).
 #
 # Use when you want Japanese thinking models instead of the Qwen default:
-#   cp configs/llmjp.example.yml ozek.yml
+#   ozek init --template llmjp
 #   ozek run llmjp-short --prompt "空は青い？"
-#
-# Or point --config at this file:
-#   ozek --config configs/llmjp.example.yml run llmjp-short --prompt "..."
 #
 # Built-in profiles (same Hub ids): llmjp41-8b-thinking-4bit | 8bit
 # Aliases: llmjp-4bit | llmjp-8bit | 4bit | 8bit
