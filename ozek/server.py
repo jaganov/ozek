@@ -10,18 +10,33 @@ Endpoints:
   POST /v1/generate
   POST /v1/chat/completions   (OpenAI-compatible subset; optional stream)
   POST /v1/cancel
+
+Web UI (same process):
+  GET  /ui/...                 Vue app (``ozek/webui_dist``)
+  *    /api/...                admin API — same-origin only (see ``ozek.admin``)
 """
 
 from __future__ import annotations
 
 import argparse
+import errno
+import hmac
 import json
+import mimetypes
+import os
+import signal
 import sys
+import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import urlparse
 
+from ._version import __version__
+from .admin.api import AdminAPI, ApiError
+from .admin.jobs import jobs
+from .admin.logbuf import log
 from .config import (
     OzekConfig,
     load_config,
@@ -37,6 +52,31 @@ from .runtime import BusyError, runtime
 # Set in main() from --config / discovery.
 _CONFIG: OzekConfig = OzekConfig(path=None, raw={})
 
+UI_DIST = Path(__file__).resolve().parent / "webui_dist"
+_UI_ENABLED = True
+_ADMIN_TOKEN: Optional[str] = None
+_BIND_LOOPBACK = True
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _get_config() -> OzekConfig:
+    return _CONFIG
+
+
+def _set_config(cfg: OzekConfig) -> None:
+    global _CONFIG
+    _CONFIG = cfg
+
+
+_ADMIN = AdminAPI(_get_config, _set_config)
+
+_UI_MISSING = b"""<!doctype html><meta charset="utf-8"><title>Ozek UI</title>
+<body style="font-family:system-ui;padding:2rem;max-width:40rem">
+<h1>Ozek web UI is not built</h1>
+<p>Build it once (Node 18+):</p>
+<pre>cd webui &amp;&amp; npm install &amp;&amp; npm run build</pre>
+<p>The agent API on <code>/v1/*</code> works without it.</p></body>"""
+
 
 def _read_json(handler: BaseHTTPRequestHandler) -> dict[str, Any]:
     length = int(handler.headers.get("Content-Length", "0"))
@@ -46,11 +86,24 @@ def _read_json(handler: BaseHTTPRequestHandler) -> dict[str, Any]:
     return json.loads(raw.decode("utf-8"))
 
 
+def _cors_headers(handler: BaseHTTPRequestHandler) -> None:
+    """Allow local CaraAvatar (Vite / Tauri WebView) to call ozek-server."""
+    origin = handler.headers.get("Origin") or "*"
+    handler.send_header("Access-Control-Allow-Origin", origin)
+    handler.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+    handler.send_header(
+        "Access-Control-Allow-Headers", "Content-Type, Authorization"
+    )
+    handler.send_header("Access-Control-Allow-Credentials", "true")
+    handler.send_header("Vary", "Origin")
+
+
 def _send_json(handler: BaseHTTPRequestHandler, code: int, obj: Any) -> None:
     body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
     handler.send_response(code)
     handler.send_header("Content-Type", "application/json; charset=utf-8")
     handler.send_header("Content-Length", str(len(body)))
+    _cors_headers(handler)
     handler.end_headers()
     handler.wfile.write(body)
 
@@ -90,14 +143,154 @@ def _merge_request(req: dict[str, Any]) -> dict[str, Any]:
     return {"model": model, "profile": profile, "kwargs": kwargs}
 
 
+def _log_generate(kind: str, preset: Any, stats: Any) -> None:
+    log(
+        f"{kind} preset={preset or '-'} model={stats.model} "
+        f"prompt={stats.prompt_tokens} tokens={stats.generation_tokens} "
+        f"tps={stats.generation_tps} ttft={stats.ttft_s}s finish={stats.finish_reason}",
+        source="generate",
+        echo=False,
+    )
+
+
 class Handler(BaseHTTPRequestHandler):
-    server_version = "Ozek/0.1.1"
+    server_version = f"Ozek/{__version__}"
 
     def log_message(self, fmt: str, *args: Any) -> None:
-        sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
+        path = urlparse(self.path).path if hasattr(self, "path") else ""
+        status = str(args[1]) if len(args) > 1 else ""
+        quiet = (
+            path.startswith(("/ui", "/api/"))
+            or path in ("/", "/health", "/v1/health", "/v1/presets", "/favicon.ico")
+        ) and status.startswith(("2", "3"))
+        line = "%s - %s" % (self.address_string(), fmt % args)
+        if quiet:
+            return
+        log(line, level="warn" if status.startswith(("4", "5")) else "info", source="http")
+
+    def do_OPTIONS(self) -> None:  # noqa: N802
+        self.send_response(204)
+        if not urlparse(self.path).path.startswith("/api/"):
+            _cors_headers(self)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    # ----- admin API / static UI -------------------------------------------
+    def _admin_denied(self) -> Optional[tuple[int, str]]:
+        """Same-origin + host checks: /api mutates local files."""
+        host_hdr = self.headers.get("Host") or ""
+        origin = self.headers.get("Origin")
+        if origin is not None:
+            if origin == "null" or urlparse(origin).netloc != host_hdr:
+                return 403, "cross-origin admin request rejected"
+        if _ADMIN_TOKEN:
+            auth = self.headers.get("Authorization") or ""
+            tok = auth[7:] if auth.lower().startswith("bearer ") else self.headers.get("X-Ozek-Token") or ""
+            if not hmac.compare_digest(tok.encode(), _ADMIN_TOKEN.encode()):
+                return 401, "admin token required"
+            return None
+        if not _BIND_LOOPBACK:
+            return 403, "admin API disabled on a non-loopback bind; start with --admin-token"
+        hostname = (urlparse("//" + host_hdr).hostname or "").lower()
+        if hostname not in _LOOPBACK_HOSTS:
+            return 403, f"host {hostname!r} not allowed"
+        return None
+
+    def _admin(self, method: str) -> None:
+        denied = self._admin_denied()
+        if denied:
+            _send_json(self, denied[0], {"error": denied[1], "code": "forbidden"})
+            return
+        parsed = urlparse(self.path)
+        try:
+            body = _read_json(self) if method in ("POST", "PUT", "DELETE") else {}
+        except json.JSONDecodeError:
+            _send_json(self, 400, {"error": "invalid json"})
+            return
+        try:
+            result = _ADMIN.dispatch(method, parsed.path, parsed.query, body)
+            self._send_admin(200, result)
+        except ApiError as e:
+            self._send_admin(e.status, {"error": str(e), **e.extra})
+        except KeyError as e:
+            self._send_admin(404, {"error": str(e).strip("'\"")})
+        except (ValueError, FileNotFoundError, PermissionError) as e:
+            self._send_admin(400, {"error": str(e)})
+        except Exception as e:  # noqa: BLE001
+            log(f"admin {method} {parsed.path} failed: {e!r}", level="error", source="server")
+            self._send_admin(500, {"error": str(e)})
+
+    def _send_admin(self, code: int, obj: Any) -> None:
+        body = json.dumps(obj, ensure_ascii=False, default=str).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _serve_ui(self, path: str) -> None:
+        index = UI_DIST / "index.html"
+        if not index.is_file():
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(_UI_MISSING)))
+            self.end_headers()
+            self.wfile.write(_UI_MISSING)
+            return
+        rel = path[len("/ui"):].lstrip("/")
+        target = (UI_DIST / rel).resolve() if rel else index
+        root = UI_DIST.resolve()
+        inside = target == root or root in target.parents
+        if not inside or not target.is_file():
+            target = index  # SPA fallback (client-side routes)
+        data = target.read_bytes()
+        ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
+            ctype += "; charset=utf-8"
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        immutable = "/assets/" in target.as_posix()
+        self.send_header(
+            "Cache-Control", "public, max-age=31536000, immutable" if immutable else "no-cache"
+        )
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _redirect(self, location: str) -> None:
+        self.send_response(302)
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_PUT(self) -> None:  # noqa: N802
+        if urlparse(self.path).path.startswith("/api/") and _UI_ENABLED:
+            self._admin("PUT")
+            return
+        _send_json(self, 404, {"error": "not found"})
+
+    def do_DELETE(self) -> None:  # noqa: N802
+        if urlparse(self.path).path.startswith("/api/") and _UI_ENABLED:
+            self._admin("DELETE")
+            return
+        _send_json(self, 404, {"error": "not found"})
 
     def do_GET(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
+        if _UI_ENABLED:
+            if path == "/":
+                self._redirect("/ui/")
+                return
+            if path == "/favicon.ico":
+                self._redirect("/ui/icon-32.png")
+                return
+            if path == "/ui" or path.startswith("/ui/"):
+                self._serve_ui(path)
+                return
+            if path.startswith("/api/"):
+                self._admin("GET")
+                return
         if path in ("/health", "/v1/health"):
             _send_json(
                 self,
@@ -130,6 +323,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
+        if _UI_ENABLED and path.startswith("/api/"):
+            self._admin("POST")
+            return
         try:
             req = _read_json(self)
         except json.JSONDecodeError:
@@ -167,6 +363,7 @@ class Handler(BaseHTTPRequestHandler):
             merged = _merge_request(req)
             self._ensure_model(merged["model"], merged["profile"])
             result = runtime.generate(prompt, **merged["kwargs"])
+            _log_generate("generate", req.get("preset"), result.stats)
             _send_json(
                 self,
                 200,
@@ -205,10 +402,11 @@ class Handler(BaseHTTPRequestHandler):
                     prompt = str(m.get("content") or "")
 
             if stream:
-                self._chat_stream(messages, prompt, kwargs)
+                self._chat_stream(messages, prompt, kwargs, preset=req.get("preset"))
                 return
 
             result = runtime.generate(prompt, messages=messages, **kwargs)
+            _log_generate("chat", req.get("preset"), result.stats)
             _send_json(
                 self,
                 200,
@@ -259,6 +457,7 @@ class Handler(BaseHTTPRequestHandler):
         messages: list[dict[str, str]],
         prompt: str,
         kwargs: dict[str, Any],
+        preset: Any = None,
     ) -> None:
         if runtime.busy:
             _send_json(self, 503, {"error": "runtime busy", "code": "busy"})
@@ -267,7 +466,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")
-        self.send_header("Connection", "keep-alive")
+        # No Content-Length: closing marks end-of-stream for clients that read to EOF.
+        self.send_header("Connection", "close")
+        self.close_connection = True
+        _cors_headers(self)
         self.end_headers()
 
         cid = f"ozek-{uuid.uuid4().hex[:12]}"
@@ -293,6 +495,15 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(data.encode("utf-8"))
                 self.wfile.flush()
             ozek_fr = runtime.last_stream_finish or "eos"
+            hist = runtime.history()
+            if hist:
+                h = hist[-1]
+                log(
+                    f"stream preset={preset or '-'} tokens={h['generation_tokens']} "
+                    f"tps={h['generation_tps']} ttft={h['ttft_s']}s finish={ozek_fr}",
+                    source="generate",
+                    echo=False,
+                )
             done = {
                 "id": cid,
                 "object": "chat.completion.chunk",
@@ -318,7 +529,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main(argv: list[str] | None = None) -> None:
-    global _CONFIG
+    global _CONFIG, _UI_ENABLED, _ADMIN_TOKEN, _BIND_LOOPBACK
 
     p = argparse.ArgumentParser(description="Ozek local agent server (MLX)")
     p.add_argument("--config", default=None, help="path to ozek.yml")
@@ -335,37 +546,82 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="do not load model until first request",
     )
+    p.add_argument(
+        "--no-ui",
+        action="store_true",
+        help="disable the web UI (/ui) and admin API (/api)",
+    )
+    p.add_argument(
+        "--admin-token",
+        default=os.environ.get("OZEK_ADMIN_TOKEN"),
+        help="require this token for /api (needed when binding to a non-loopback host)",
+    )
     args = p.parse_args(argv)
 
     _CONFIG = load_config(args.config)
     server_cfg = _CONFIG.server
     host = args.host or str(server_cfg.get("host") or "127.0.0.1")
     port = int(args.port if args.port is not None else server_cfg.get("port") or 8787)
+    _UI_ENABLED = not args.no_ui
+    _ADMIN_TOKEN = args.admin_token or None
+    _BIND_LOOPBACK = host in _LOOPBACK_HOSTS
 
     if _CONFIG.path:
-        print(f"config: {_CONFIG.path}", flush=True)
+        log(f"config: {_CONFIG.path}")
 
+    # Bind before loading a model: a taken port should fail fast, not after a 5 GB load.
+    try:
+        httpd = ThreadingHTTPServer((host, port), Handler)
+    except OSError as e:
+        if e.errno != errno.EADDRINUSE:
+            raise
+        print(
+            f"error: port {port} on {host} is already in use (another ozek-server?).\n"
+            f"See what holds it: lsof -nP -iTCP:{port} -sTCP:LISTEN\n"
+            f"Stop it, or pick another port: ozek-server --port {port + 1}",
+            file=sys.stderr,
+        )
+        raise SystemExit(1) from None
+
+    def _shutdown() -> None:
+        log("shutting down ...")
+        for j in jobs.active():
+            jobs.cancel(j.id)
+        threading.Thread(target=httpd.shutdown, daemon=True).start()
+
+    # `kill` sends SIGTERM: stop cleanly and cancel download / convert subprocesses.
+    signal.signal(signal.SIGTERM, lambda *_: _shutdown())
+
+    preload_id: Optional[str] = None
     if not args.no_preload:
         model, profile = resolve_model_from_config(
             _CONFIG, model=args.model, profile=args.profile
         )
-        model_id = resolve_model(
+        preload_id = resolve_model(
             model=model,
             profile=profile or DEFAULT_PROFILE_ID,
         )
-        print(f"loading {model_id} ...", flush=True)
-        secs = runtime.load(model_id)
-        print(f"loaded in {secs:.2f}s", flush=True)
+        if _UI_ENABLED:
+            # Load in the background so the UI is reachable immediately.
+            log(f"loading {preload_id} (background) ...")
+            _ADMIN.dispatch("POST", "/api/runtime/load", "", {"model": preload_id})
+        else:
+            log(f"loading {preload_id} ...")
+            secs = runtime.load(preload_id)
+            log(f"loaded in {secs:.2f}s")
 
-    httpd = ThreadingHTTPServer((host, port), Handler)
-    print(
-        f"Ozek listening on http://{host}:{port} (model={runtime.model_id})",
-        flush=True,
-    )
+    log(f"Ozek listening on http://{host}:{port} (model={runtime.model_id or preload_id})")
+    if _UI_ENABLED:
+        ui_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
+        log(f"Web UI: http://{ui_host}:{port}/ui/")
+        if not _BIND_LOOPBACK and not _ADMIN_TOKEN:
+            log("admin API disabled on non-loopback bind (pass --admin-token)", level="warn")
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         print("\nbye", flush=True)
+    finally:
+        httpd.server_close()
 
 
 if __name__ == "__main__":

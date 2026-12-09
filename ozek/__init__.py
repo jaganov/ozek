@@ -18,7 +18,7 @@ from .structured import (
     validate_against_schema,
 )
 
-__version__ = "0.1.1"
+from ._version import __version__
 __all__ = [
     "BusyError",
     "CONTRACT_VERSION",

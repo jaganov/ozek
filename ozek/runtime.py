@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import threading
 import time
+from collections import deque
 from dataclasses import asdict, dataclass, field
 from typing import Any, Iterator, Optional, Sequence, Union
 
@@ -16,8 +17,9 @@ os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
 os.environ.setdefault("TRANSFORMERS_VERBOSITY", "error")
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
+from ._version import __version__
 from .contract import CONTRACT_VERSION, contract_meta
-from .budget import ContextBudget, ContextBudgetError, count_tokens
+from .budget import ContextBudget, count_tokens
 from .harmony import (
     final_channel_closed,
     normalize_reasoning_effort,
@@ -164,6 +166,15 @@ class OzekMLXRuntime:
         self.requests: int = 0
         self._last_stats: Optional[GenerateStats] = None
         self._last_stream_finish: Optional[str] = None
+        self._history: deque[dict[str, Any]] = deque(maxlen=200)
+
+    def _record(self, **entry: Any) -> None:
+        entry["ts"] = time.time()
+        self._history.append(entry)
+
+    def history(self) -> list[dict[str, Any]]:
+        """Recent generate / stream summaries (newest last) for dashboards."""
+        return list(self._history)
 
     @property
     def ready(self) -> bool:
@@ -220,7 +231,11 @@ class OzekMLXRuntime:
             try:
                 import mlx.core as mx
 
-                mx.metal.clear_cache()
+                # MLX ≥0.29: mx.clear_cache(); older builds had mx.metal.clear_cache.
+                if hasattr(mx, "clear_cache"):
+                    mx.clear_cache()
+                elif hasattr(mx, "metal") and hasattr(mx.metal, "clear_cache"):
+                    mx.metal.clear_cache()
             except Exception:  # noqa: BLE001
                 pass
         finally:
@@ -252,7 +267,7 @@ class OzekMLXRuntime:
             }
         return {
             "name": "ozek",
-            "version": "0.1.1",
+            "version": __version__,
             "contract_version": CONTRACT_VERSION,
             "backend": "mlx",
             "ready": ready,
@@ -559,6 +574,18 @@ class OzekMLXRuntime:
                     final_only=bool(final_only),
                 )
                 self._last_stats = stats
+                self._record(
+                    kind="generate",
+                    model=model_id,
+                    prompt_tokens=stats.prompt_tokens,
+                    generation_tokens=gen_tokens,
+                    generation_tps=stats.generation_tps,
+                    prompt_tps=stats.prompt_tps,
+                    ttft_s=stats.ttft_s,
+                    wall_s=stats.wall_s,
+                    peak_memory_gb=stats.peak_memory_gb,
+                    finish_reason=finish_reason,
+                )
 
                 if finish_reason in ("cancel", "timeout"):
                     break
@@ -592,6 +619,7 @@ class OzekMLXRuntime:
         reasoning_effort: Optional[str] = None,
         stop_after_final: bool = True,
         final_only: bool = True,  # accepted for shared kwargs; stream still yields raw chunks
+        max_context_tokens: Optional[int] = None,
     ) -> Iterator[str]:
         """Yield text chunks. Raises BusyError if another job holds the slot.
 
@@ -608,6 +636,8 @@ class OzekMLXRuntime:
             raise ValueError("response_format must be 'text' or 'json'")
         if timeout_s is not None and timeout_s <= 0:
             raise ValueError("timeout_s must be > 0")
+        if max_context_tokens is not None and max_context_tokens <= 0:
+            raise ValueError("max_context_tokens must be > 0")
         effort = normalize_reasoning_effort(reasoning_effort)
         if fmt == "json":
             system, messages = apply_json_mode(
@@ -631,6 +661,10 @@ class OzekMLXRuntime:
                 messages=messages,
                 reasoning_effort=effort,
             )
+            if max_context_tokens is not None:
+                ContextBudget(int(max_context_tokens)).check(
+                    count_tokens(tokenizer, text_prompt), max_tokens
+                )
             sampler = make_sampler(
                 temp=temperature, top_p=top_p, top_k=top_k, min_p=min_p
             )
@@ -643,6 +677,8 @@ class OzekMLXRuntime:
             emitted = ""
             t0 = time.perf_counter()
             deadline = (t0 + timeout_s) if timeout_s is not None else None
+            last: Any = None
+            first_token_s: Optional[float] = None
             for resp in stream_generate(
                 model,
                 tokenizer,
@@ -657,6 +693,9 @@ class OzekMLXRuntime:
                 if deadline is not None and time.perf_counter() >= deadline:
                     finish_reason = "timeout"
                     break
+                last = resp
+                if first_token_s is None:
+                    first_token_s = time.perf_counter() - t0
                 if not resp.text:
                     if resp.finish_reason is not None:
                         finish_reason = (
@@ -691,6 +730,18 @@ class OzekMLXRuntime:
                     )
                     break
             self.requests += 1
+            self._record(
+                kind="stream",
+                model=_model_id,
+                prompt_tokens=int(getattr(last, "prompt_tokens", 0) or 0),
+                generation_tokens=int(getattr(last, "generation_tokens", 0) or 0),
+                generation_tps=round(float(getattr(last, "generation_tps", 0.0) or 0.0), 2),
+                prompt_tps=round(float(getattr(last, "prompt_tps", 0.0) or 0.0), 2),
+                ttft_s=round(float(first_token_s or 0.0), 4),
+                wall_s=round(time.perf_counter() - t0, 4),
+                peak_memory_gb=round(float(getattr(last, "peak_memory", 0.0) or 0.0), 3),
+                finish_reason=finish_reason,
+            )
         finally:
             self._last_stream_finish = finish_reason
             self._release_slot()

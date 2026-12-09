@@ -4,3 +4,4 @@ include pyproject.toml
 recursive-include configs *.example.yml
 recursive-include tests *.py
 recursive-include assets *.png
+recursive-include ozek/webui_dist *

@@ -20,7 +20,7 @@ from ozek.contract import (
     openai_finish_reason,
 )
 from ozek.budget import ContextBudget, ContextBudgetError
-from ozek.contract import FINISH_FINAL, openai_finish_reason
+from ozek.contract import FINISH_FINAL
 from ozek.harmony import (
     final_channel_closed,
     normalize_reasoning_effort,

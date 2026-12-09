@@ -26,6 +26,10 @@ configs/local.yml
 configs/local.yaml
 configs/*.local.yml
 configs/*.local.yaml
+.ozek-backups/
+
+# Web UI sources build into ozek/webui_dist (committed so pip installs need no Node)
+webui/node_modules/
 
 # Local experiment scripts / results (not part of the public runtime)
 scripts/

@@ -32,4 +32,22 @@ jobs:
       - name: Run unit tests
         env:
           PYTHONPATH: ${{ github.workspace }}
-        run: python -m unittest discover -s tests -p "test_unit.py" -v
+        run: |
+          python -m unittest discover -s tests -p "test_unit.py" -v
+          python -m unittest discover -s tests -p "test_admin.py" -v
+
+  webui:
+    name: Web UI build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: webui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: webui/package-lock.json
+      - run: npm ci
+      - run: npm run build

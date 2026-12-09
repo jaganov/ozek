@@ -1,229 +1,214 @@
 <p align="center">
-  <img src="assets/ozek-cover.png" alt="Ozek — a thin MLX runtime for local agents" width="920" />
+  <img src="assets/ozek-icon-256.png" alt="Ozek logo" width="128" height="128" />
 </p>
 
 # Ozek (өзек)
 
 [![CI](https://github.com/jaganov/ozek/actions/workflows/ci.yml/badge.svg)](https://github.com/jaganov/ozek/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-0.1.1-informational)](https://github.com/jaganov/ozek)
+[![Version](https://img.shields.io/badge/version-0.2.0-informational)](https://github.com/jaganov/ozek)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)](https://www.python.org/downloads/)
 [![Platform](https://img.shields.io/badge/platform-Apple%20Silicon-black)](#requirements)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow)](LICENSE)
 
-Kazakh **өзек** — core / stem / essence.
-
 **A lightweight MLX inference runtime for local AI agents on Apple Silicon.**
+Kazakh *өзек* — core / stem / essence.
 
-### Who this is for
+One model slot, served over a local HTTP API (OpenAI-compatible chat + a simple `/v1/generate`), with a CLI, a Python API, and a web UI for managing models and configs. Built on [MLX](https://github.com/ml-explore/mlx) / [`mlx-lm`](https://github.com/ml-explore/mlx-lm).
 
-| You have… | Use |
-|---|---|
-| **Apple Silicon Mac** | **Ozek + MLX** — the fast local path on Mac |
-| **NVIDIA GPU + Linux/Windows** | **CUDA** (llama.cpp / vLLM / Ollama) — usually the speed king there |
-| Neither | Portable stacks (llama.cpp Vulkan/ROCm, etc.) — fine for compatibility, rarely the throughput leader |
+- **Agents:** `POST /v1/chat/completions` (streaming), JSON output with schema, stop sequences, timeouts, cancel, busy → 503.
+- **Models:** search Hugging Face, download with progress, convert HF → MLX (4/6/8-bit), suggested defaults per model.
+- **Web UI** at `/ui/`: status, models, presets, jobs, logs — no YAML editing required.
 
-**No Mac in the table below?** Ozek is not the tool you want — pick a CUDA stack on NVIDIA; it will typically be faster for you than forcing MLX elsewhere.
-
-Ozek is the **Apple line**: one model slot on mini / Studio / MacBook, thin CLI + local HTTP on top of [MLX](https://github.com/ml-explore/mlx) / [`mlx-lm`](https://github.com/ml-explore/mlx-lm). Multi-Mac **Thunderbolt 5 RDMA** clustering is an MLX Distributed path for later — not required to use Ozek today.
-
-### Apple Silicon lineup (MLX runs here)
-
-Works on **Apple Silicon** (not Intel Mac), macOS **14+**, native arm64 Python. Newer chips and more unified memory → larger models and better tok/s.
-
-| Generation | Chips | Notes |
-|---|---|---|
-| **M1** | M1 · M1 Pro · M1 Max · M1 Ultra | Entry point for MLX; base M1 is fine for small/mid models |
-| **M2** | M2 · M2 Pro · M2 Max · M2 Ultra | Strong everyday local agents (e.g. 16 GB Pro class) |
-| **M3** | M3 · M3 Pro · M3 Max · M3 Ultra | Ultra = big single-box memory pool |
-| **M4** | M4 · M4 Pro · M4 Max | Pro/Max: Thunderbolt 5 on supported machines → future RDMA clusters |
-| **M5+** | M5 · M5 Pro · M5 Max · M5 Ultra | Current top of the Mac local-LLM ladder |
-
-**Where it shines:** Pro / Max / Ultra with **36–512 GB** unified memory — big open-weight models in one box without a discrete GPU.
-
-On Mac, **MLX is the runtime to prefer for generation speed** vs llama.cpp Metal / Ollama-class stacks. Typical decode advantage is often about **~10–40%+** depending on model and chip (dense models nearer the low end; some MoE / archs much higher). Prefill/TTFT can still favor llama.cpp on long prompts. See [Performance](#performance-apple-m2-pro-16-gb) for one machine’s numbers.
-
-| | Larger local stacks | Ozek |
-|---|---|---|
-| Surface | chat UI, multi-model hubs | library + CLI + local HTTP |
-| Backend | llama.cpp / CUDA product layers | **MLX** on Apple Silicon |
-| Scope | full apps or multi-OS | one loaded model slot on Mac |
-
-## Status
-
-**Alpha** · `0.1.1` · unit CI on push/PR · live MLX smoke is local-only (`OZEK_LIVE=1`)
-
-## Requirements
-
-- Apple Silicon Mac (**M1 → M5+**, any Pro / Max / Ultra variant)
-- macOS 14.0+
-- Python 3.11+ (native **arm64**)
-- [`mlx-lm`](https://github.com/ml-explore/mlx-lm) (pulled in with install)
-
-## Install
+## Quick start
 
 ```bash
 git clone https://github.com/jaganov/ozek.git
 cd ozek
 python3 -m pip install -e .
+
+ozek-server
 ```
 
-Optional personal config (gitignored — edit freely):
+Open **http://127.0.0.1:8787/ui/** → **Hugging Face** → search or paste a model link → **Download** (or **Download & convert** for non-MLX checkpoints). A preset with sensible defaults is created for you; tweak it under **Config**.
+
+Then call it like any OpenAI-style endpoint:
 
 ```bash
-cp configs/ozek.example.yml ozek.yml
-# LLM-jp presets instead:
-# cp configs/llmjp.example.yml ozek.yml
+curl -s http://127.0.0.1:8787/v1/chat/completions -H 'Content-Type: application/json' \
+  -d '{"preset":"<your-preset>","messages":[{"role":"user","content":"Hi!"}]}'
 ```
 
-Without a local file, Ozek falls back to `configs/ozek.example.yml` (Qwen 3B default).
+## Requirements
+
+- Apple Silicon Mac (M1 or newer, any Pro / Max / Ultra), macOS 14+
+- Python 3.11+ (native arm64)
+
+**Not on a Mac?** Ozek isn't for you — on NVIDIA, a CUDA stack (llama.cpp / vLLM / Ollama) will be faster.
+
+**Why MLX on a Mac:** decode is typically ~10–40% faster than llama.cpp Metal / Ollama-class stacks (model- and chip-dependent; prefill on long prompts can still favor llama.cpp). More unified memory → bigger models: Pro / Max / Ultra with 36–512 GB run large open-weight models in one box. See [Performance](#performance-apple-m2-pro-16-gb).
+
+| | Larger local stacks | Ozek |
+|---|---|---|
+| Surface | chat apps, multi-model hubs | HTTP API + CLI + Python, admin web UI |
+| Backend | llama.cpp / CUDA | **MLX** on Apple Silicon |
+| Scope | many models, many OSes | one loaded model slot on a Mac |
+
+Ozek is **stateless** across turns: the caller keeps `messages[]`, tools and planning. Memory and tool orchestration live in the agent, not the runtime.
+
+## Web UI
+
+`ozek-server` serves the UI on the same port: **http://127.0.0.1:8787/ui/** (`/` redirects there).
+
+| Page | What you can do |
+|---|---|
+| Dashboard | Slot status (ready / busy / loading), load or unload a preset, memory + disk, tok/s and TTFT history |
+| Models | Local folders + HF cache: format (**MLX** / **HF** / **GGUF**), quantization, architecture support, RAM fit, which presets use them; load, create preset, convert, delete |
+| Hugging Face | Search (MLX-only filter, author, sort) or paste a link; review suggested defaults; download with progress; **Download & convert** HF → MLX |
+| Jobs | Downloads, conversions and loads: progress, speed, ETA, live log, cancel |
+| Config | Preset editor with per-field help, settings, raw YAML with live validation, backups |
+| Playground | Chat with any preset (streaming, thinking / Harmony split, stats) |
+| Logs · Help | Server, HTTP, generate and job logs; quick start and parameter reference |
+
+Suggested defaults come from the model itself: sampling from `generation_config.json`, thinking / Harmony detection from the chat template, and `max_context_tokens` sized so the KV cache fits your memory.
+
+Downloads and conversions go to `models_dir` (see [Config](#config)). Each save backs up the previous file to `.ozek-backups/`; form edits keep the config's leading comment block, the raw editor keeps everything.
+
+**Security:** the admin API behind the UI (`/api/*`) accepts same-origin requests from loopback only. Binding to another host disables it unless you pass `--admin-token` (or `$OZEK_ADMIN_TOKEN`). `--no-ui` turns UI and admin API off; `/v1/*` is unaffected.
 
 ## Models
 
-Ozek loads **MLX-format** weights only (via [`mlx-lm`](https://github.com/ml-explore/mlx-lm)) — not GGUF from llama.cpp.
+Ozek loads **MLX-format** weights (via `mlx-lm`) — not GGUF.
 
 | Source | Example |
 |---|---|
-| Hugging Face / MLX Community id | `mlx-community/Qwen2.5-3B-Instruct-4bit` |
-| Local folder (already downloaded) | `~/Models/Qwen2.5-3B-Instruct-4bit` |
+| Hugging Face / MLX Community id | `mlx-community/Qwen2.5-3B-Instruct-4bit` (downloads on first load into `~/.cache/huggingface/hub/`) |
+| Local folder | `~/Models/Qwen2.5-3B-Instruct-4bit` |
 
-```bash
-# Hub id (downloads on first load)
-ozek generate --model mlx-community/Qwen2.5-3B-Instruct-4bit --prompt "Hi"
-
-# Local path — put absolute paths only in a gitignored ozek.yml / ozek.local.yml
-ozek generate --model ~/Models/Qwen2.5-3B-Instruct-4bit --prompt "Hi"
-```
-
-**Cache when downloading from the Hub:** `~/.cache/huggingface/hub/`  
-(override with `HF_HOME` or `HUGGINGFACE_HUB_CACHE`).
-
-### Convert HF → MLX (`mlx_lm.convert`)
-
-Ozek cannot load raw BF16 Hugging Face checkpoints or GGUF. Convert once with [`mlx-lm`](https://github.com/ml-explore/mlx-lm), then point `--model` at the output folder (or set it in your **local** `ozek.yml`).
+**Converting** a regular Hugging Face checkpoint (BF16/FP16 safetensors): use **Download & convert** in the UI, or by hand:
 
 ```bash
 python3 -m mlx_lm convert \
   --hf-path <org>/<model> \
   --mlx-path ~/Models/<model>-4bit \
   -q --q-bits 4 --q-group-size 64 \
-  --trust-remote-code   # needed when the upstream ships custom tokenizer code
+  --trust-remote-code   # when the repo ships a custom tokenizer
 ```
 
-### Example: LLM-jp 4.1 8B Thinking
+On a 16 GB Mac, prefer 4-bit for 7–9B models; 8-bit for small models or quality A/B runs.
 
-Built-in profiles use Hub MLX packs:
+## Config
 
-| Profile | Hub id |
-|---|---|
-| `llmjp41-8b-thinking-4bit` | [`andeniel/llm-jp-4.1-8b-thinking-4bit-mlx`](https://huggingface.co/andeniel/llm-jp-4.1-8b-thinking-4bit-mlx) |
-| `llmjp41-8b-thinking-8bit` | [`andeniel/llm-jp-4.1-8b-thinking-8bit-mlx`](https://huggingface.co/andeniel/llm-jp-4.1-8b-thinking-8bit-mlx) |
+Config is YAML with named **presets** (model + sampling + output options). Edit it in the UI or by hand.
 
 ```bash
-cp configs/llmjp.example.yml ozek.yml
-ozek generate --profile llmjp41-8b-thinking-4bit --prompt "こんにちは"
-ozek run llmjp-short --prompt "空は青い？"
-```
-
-Or convert from official BF16 yourself: [`llm-jp/llm-jp-4.1-8b-thinking`](https://huggingface.co/llm-jp/llm-jp-4.1-8b-thinking), then set `default_model:` / preset `model:` in **gitignored** `ozek.yml` to that folder.
-
-**Notes**
-
-- **16 GB Mac:** prefer 8B **4-bit** for everyday use; **8-bit** when you want a higher-fidelity A/B lane.
-- Thinking checkpoints may emit Harmony `<|channel|>analysis` / `final` blocks even without `--think`.
-- Ozek’s `load()` passes `trust_remote_code=True` so LLM-jp’s custom tokenizer modules load without an interactive prompt.
-
-### Harmony output (`thinking` / `final`)
-
-LLM-jp thinking models wrap CoT in Harmony channels. Ozek always parses them when present.
-
-**Default UX:** print the **final answer** only. Use `--raw` (or `final_only: false`) for full markup.
-
-| Field / flag | Meaning |
-|---|---|
-| `thinking` | `<\|channel\|>analysis` body |
-| `final` | `<\|channel\|>final` body (default display) |
-| `raw` | Full model string with markers |
-| `--reasoning-effort` | `low` \| `medium` \| `high` \| `off` (best-effort skip analysis) |
-| `stop_after_final` | Stop decode when final channel closes (`finish_reason=final`) |
-
-```bash
-# Plain stdout: answer only (default)
-ozek generate --prompt "空は青い？" --reasoning-effort low --max-tokens 256
-
-# Full Harmony + thinking
-ozek generate --prompt "空は青い？" --raw --json
-
-ozek run llmjp-short --prompt "空は青い？"
-```
-
-Roadmap (KV guard, mixed quant, …): [`../docs/harness-roadmap.md`](../docs/harness-roadmap.md).
-
-### Structured JSON (`--response-json` / `--schema`)
-
-Yes — you can ask for a shape. This is **prompt nudge + extract**, not constrained decoding (the model can still fail; check `parsed` / `parse_error`).
-
-```bash
-ozek generate --prompt "東京の都市と国" --final-only \
-  --response-json \
-  --schema '{"type":"object","properties":{"city":{"type":"string"},"country":{"type":"string"}},"required":["city","country"]}' \
-  --json-retries 1
-```
-
-In `ozek.yml` presets: `response_format: json` plus a `schema:` map. HTTP: `"response_format":"json"` or OpenAI-style `{"type":"json_schema","json_schema":{"schema":{...}}}`. JSON is extracted from the **final** channel when Harmony is present.
-
-## CLI
-
-```bash
-ozek generate \
-  --profile qwen25-3b-4bit \
-  --prompt "Explain KV cache in one sentence." \
-  --max-tokens 64
-
-ozek generate --prompt "Hi" --json
-ozek generate --prompt "..." --think
-ozek generate --prompt "..." --reasoning-effort low
-ozek generate --prompt "..." --raw
-ozek generate --prompt "..." --stop "\n" --top-p 0.9 --top-k 40
-ozek generate --prompt "Return city and country for Tokyo" \
-  --response-json --schema '{"type":"object","properties":{"city":{"type":"string"},"country":{"type":"string"}}}' \
-  --json-retries 1 --timeout 30 --seed 42
-
-# Named presets (see Config below)
-ozek config
+cp configs/ozek.example.yml ozek.yml     # personal, gitignored
+ozek config -v                           # show what's resolved
 ozek run summarize --prompt "KV cache in local LLMs"
-ozek profiles
-ozek info
 ```
 
-### Config (`configs/` + local overrides)
+```yaml
+default_profile: qwen25-3b-4bit
+max_context_tokens: 4096        # refuse prompts that would overflow RAM (HTTP 400, not swap)
+models_dir: ~/Models            # UI downloads / conversions; relative → this file's folder
+server: { host: 127.0.0.1, port: 8787 }
+
+presets:
+  summarize:
+    model: mlx-community/Qwen2.5-3B-Instruct-4bit
+    system: "Summarize in 3 bullet points."
+    max_tokens: 256
+    temperature: 0.3
+    stop: ["\n\n\n"]
+```
+
+Preset keys: `model`, `profile`, `system`, `max_tokens`, `temperature`, `top_p`, `top_k`, `min_p`, `repetition_penalty`, `stop`, `think`, `final_only`, `reasoning_effort`, `stop_after_final`, `max_context_tokens`, `response_format`, `schema`, `timeout_s`, `seed`, `json_retries` (each is explained in the UI's Help page).
 
 | File | In git? | Role |
 |---|---|---|
 | `configs/ozek.example.yml` | yes | Get-started default (Qwen) |
-| `configs/llmjp.example.yml` | yes | Optional LLM-jp Hub presets |
+| `configs/llmjp.example.yml` | yes | LLM-jp presets |
 | `configs/local.example.yml` | yes | Template for machine-local paths |
-| `ozek.yml` / `ozek.local.yml` / `configs/local.yml` | **no** (gitignored) | Your overrides — absolute model paths OK here |
-| `~/.config/ozek/ozek.yml` | n/a | User-home config |
+| `ozek.yml` / `ozek.local.yml` / `configs/local.yml` | no | Your config — absolute paths are fine here |
+| `~/.config/ozek/ozek.yml` | — | User-wide config |
 
-Search order: `--config` → `$OZEK_CONFIG` → `./ozek.local.yml` → `./ozek.yml` → `./configs/local.yml` → `~/.config/ozek/` → bundled `configs/ozek.example.yml`.
+Search order: `--config` → `$OZEK_CONFIG` → `./ozek.local.yml` → `./ozek.yml` → `./configs/local.yml` → `~/.config/ozek/ozek.yml` → `configs/ozek.example.yml`. If only the example is found, the UI saves to `./ozek.yml`.
 
-```bash
-cp configs/ozek.example.yml ozek.yml   # then edit; never commit
-ozek run summarize --prompt "..."
-ozek-server --config ozek.yml
-```
-
-### Model profiles (16 GB Mac)
+### Built-in profiles (16 GB Mac)
 
 | Profile | Model | Notes |
 |---|---|---|
-| `qwen25-3b-4bit` (**default**) | Qwen2.5-3B Instruct 4-bit | Strong tok/s / RAM balance for agents |
-| `qwen25-7b-4bit` | Qwen2.5-7B Instruct 4-bit | Higher quality, more memory |
+| `qwen25-3b-4bit` (**default**) | Qwen2.5-3B Instruct 4-bit | Fast, light — good agent default |
+| `qwen25-7b-4bit` | Qwen2.5-7B Instruct 4-bit | Better quality, more memory |
 | `qwen35-9b-4bit` | Qwen3.5-9B 4-bit | Heavier; watch memory pressure |
-| `llmjp41-8b-thinking-4bit` | LLM-jp 4.1 8B Thinking 4-bit MLX | Hub pack; aliases `4bit` / `llmjp-4bit` |
-| `llmjp41-8b-thinking-8bit` | LLM-jp 4.1 8B Thinking 8-bit MLX | Hub pack; aliases `8bit` / `llmjp-8bit` |
+| `llmjp41-8b-thinking-4bit` | LLM-jp 4.1 8B Thinking 4-bit | Aliases `4bit` / `llmjp-4bit` |
+| `llmjp41-8b-thinking-8bit` | LLM-jp 4.1 8B Thinking 8-bit | Aliases `8bit` / `llmjp-8bit` |
 
-Any MLX / Hugging Face id works via `--model` / `"model"`.
+Any MLX model id or folder works via `model`.
+
+## CLI
+
+```bash
+ozek generate --profile qwen25-3b-4bit --prompt "Explain KV cache in one sentence." --max-tokens 64
+ozek generate --prompt "..." --json                 # full result + stats
+ozek generate --prompt "..." --think | --raw | --reasoning-effort low
+ozek generate --prompt "..." --stop "\n" --top-p 0.9 --top-k 40 --timeout 30 --seed 42
+ozek run <preset> --prompt "..."                    # preset from ozek.yml
+ozek config | profiles | info
+```
+
+## HTTP API
+
+Default bind `127.0.0.1:8787`. `ozek-server --model <id> --port 8787` overrides the config.
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/health` | liveness + ready + busy |
+| `GET` | `/v1/info` | model, busy, RSS, last generate stats, contract |
+| `GET` | `/v1/contract` | field names + `finish_reason` values |
+| `GET` | `/v1/profiles` · `/v1/presets` | built-in profiles · YAML presets |
+| `POST` | `/v1/generate` | prompt + sampler + stop + optional `profile` / `preset` |
+| `POST` | `/v1/chat/completions` | OpenAI-compatible subset; `stream: true` → SSE |
+| `POST` | `/v1/cancel` | cancel the in-flight generate |
+
+`/v1/generate` body (all optional except `prompt`; any preset key works, and `"preset": "<name>"` applies a preset first):
+
+```json
+{
+  "prompt": "Return city and country for Tokyo.",
+  "max_tokens": 64,
+  "temperature": 0.0,
+  "stop": ["\n", "###"],
+  "system": "optional system prompt",
+  "response_format": "json",
+  "schema": {"type": "object", "properties": {"city": {"type": "string"}, "country": {"type": "string"}}},
+  "timeout_s": 30,
+  "json_retries": 1
+}
+```
+
+- Busy slot → **HTTP 503** `{"code": "busy"}`. Over `max_context_tokens` → **HTTP 400** `{"code": "context_budget"}`.
+- `finish_reason`: `length` · `stop` · `cancel` · `eos` · `timeout` · `final`. The last SSE chunk also carries `ozek_finish_reason`.
+- Responses include `stats` (`prefill_tps`, `decode_tps`, TTFT) and echo `profile`.
+
+### Structured JSON
+
+`response_format: json` (or OpenAI-style `{"type":"json_object"}` / `{"type":"json_schema","json_schema":{"schema":{...}}}`) adds a prompt nudge and extracts JSON from the reply → `parsed` / `parse_error`. It is **not** constrained decoding; `json_retries` re-asks with a repair hint when parsing fails.
+
+```bash
+ozek generate --prompt "東京の都市と国" --response-json \
+  --schema '{"type":"object","properties":{"city":{"type":"string"},"country":{"type":"string"}},"required":["city","country"]}'
+```
+
+### Thinking models (Harmony)
+
+Thinking checkpoints such as LLM-jp wrap reasoning in Harmony channels (`<|channel|>analysis` … `final`). Ozek always parses them and by default returns only the **final** answer.
+
+| Field / option | Meaning |
+|---|---|
+| `thinking` · `final` · `raw` | analysis channel · final channel · full text with markers |
+| `final_only: false` / `--raw` | return everything |
+| `reasoning_effort` | `low` · `medium` · `high` · `off` (best-effort) |
+| `stop_after_final` | stop decoding when the final channel closes (`finish_reason=final`) |
 
 ## Python API
 
@@ -235,125 +220,52 @@ result = runtime.generate(
     "Return city and country for Tokyo as JSON.",
     max_tokens=64,
     response_format="json",
-    schema={
-        "type": "object",
-        "properties": {
-            "city": {"type": "string"},
-            "country": {"type": "string"},
-        },
-    },
+    schema={"type": "object", "properties": {"city": {"type": "string"}, "country": {"type": "string"}}},
 )
-print(result.parsed)       # e.g. {'city': 'Tokyo', 'country': 'Japan'}
-print(result.parse_error)  # None when parse succeeded
+print(result.parsed)       # {'city': 'Tokyo', 'country': 'Japan'}
+print(result.parse_error)  # None when parsing succeeded
 ```
 
-## Server
+## Example: LLM-jp 4.1 8B Thinking
 
-Local HTTP API (stdlib). Default bind: `127.0.0.1:8787`.
+MLX packs on the Hub: [`andeniel/llm-jp-4.1-8b-thinking-4bit-mlx`](https://huggingface.co/andeniel/llm-jp-4.1-8b-thinking-4bit-mlx) · [`…-8bit-mlx`](https://huggingface.co/andeniel/llm-jp-4.1-8b-thinking-8bit-mlx). Or convert the official [`llm-jp/llm-jp-4.1-8b-thinking`](https://huggingface.co/llm-jp/llm-jp-4.1-8b-thinking) yourself (UI: paste the link → Download & convert).
 
 ```bash
-ozek-server --model mlx-community/Qwen2.5-3B-Instruct-4bit --port 8787
+cp configs/llmjp.example.yml ozek.yml
+ozek generate --profile llmjp41-8b-thinking-4bit --prompt "こんにちは"
+ozek run llmjp-short --prompt "空は青い？"
 ```
 
-| Method | Path | Notes |
-|---|---|---|
-| `GET` | `/health` | liveness + ready + busy |
-| `GET` | `/v1/info` | model, busy, RSS, last generate summary, contract |
-| `GET` | `/v1/contract` | documented field names + `finish_reason` values |
-| `GET` | `/v1/profiles` | built-in model profiles |
-| `GET` | `/v1/presets` | YAML named presets (when a config is loaded) |
-| `POST` | `/v1/generate` | prompt + sampler + stop + optional `profile` / `preset` |
-| `POST` | `/v1/chat/completions` | OpenAI-compatible subset; `stream: true` → SSE |
-| `POST` | `/v1/cancel` | cancel in-flight generate |
-
-`/v1/generate` body (all optional except `prompt`):
-
-```json
-{
-  "prompt": "Return city and country for Tokyo.",
-  "max_tokens": 64,
-  "temperature": 0.0,
-  "top_p": 0.9,
-  "top_k": 40,
-  "min_p": 0.0,
-  "repetition_penalty": 1.1,
-  "stop": ["\n", "###"],
-  "system": "optional system prompt",
-  "think": false,
-  "final_only": true,
-  "response_format": "json",
-  "schema": {"type": "object", "properties": {"city": {"type": "string"}, "country": {"type": "string"}}},
-  "timeout_s": 30,
-  "seed": 42,
-  "json_retries": 1
-}
-```
-
-`response_format` also accepts OpenAI-style `{"type":"json_object"}` / `{"type":"json_schema","json_schema":{"schema":{...}}}`.  
-JSON mode uses a prompt nudge plus extraction (not constrained decoding). Responses may include `parsed` and `parse_error`.  
-`json_retries` re-runs generate (with a repair nudge) when parse fails.  
-Harmony replies also expose `thinking` / `final` / `raw`; with `final_only: true`, `text` (and chat `content`) is the final channel.
-
-If the runtime slot is busy → **HTTP 503** `{ "code": "busy" }`.  
-`finish_reason` values: `length` | `stop` | `cancel` | `eos` | `timeout` | `final`.  
-SSE final chunk includes `ozek_finish_reason` (e.g. `cancel` / `timeout`) alongside OpenAI-style `finish_reason`.
-
-**LLM-jp profile aliases:** `"profile":"4bit"` or `"8bit"`. Response echoes `profile` + `stats.prefill_tps` / `decode_tps`.
-
-**Context guard:** `max_context_tokens` (4096 in the example config for ~16 GB). Over budget → HTTP 400 `{ "code": "context_budget", ... }` — not silent swap.
-
-```bash
-curl -s http://127.0.0.1:8787/v1/generate \
-  -H 'Content-Type: application/json' \
-  -d '{"prompt":"Say hi in one word.","max_tokens":16,"stop":[" "]}'
-```
-
-## Features in `0.1.1`
-
-| Area | What you get |
-|---|---|
-| Generate controls | temperature, top_p, top_k, min_p, repetition_penalty, stop sequences |
-| Reliability | `timeout_s`, `seed`, `json_retries`; SSE `ozek_finish_reason` |
-| Concurrency | single-flight slot; busy → error / 503; `cancel` |
-| Structured output | `response_format=json` + optional schema → `parsed` / `parse_error` |
-| Config | `configs/*.example.yml` + gitignored local `ozek.yml`; `ozek run <preset>` |
-| Observability | `/v1/info` — RSS, last tok/s / TTFT / finish_reason; `/v1/contract` |
-| Profiles | Qwen 3B/7B/9B + LLM-jp 8B thinking (4/8-bit Hub) for ~16 GB Macs |
-
-Ozek is **stateless** across turns: the caller keeps `messages[]` (and any tools / planners). Multi-turn memory and tool orchestration live in the agent, not in the runtime.
-
-## Tests
-
-```bash
-# Offline unit suite (also runs on GitHub Actions — CI badge above)
-python -m unittest discover -s tests -p 'test_unit.py' -v
-
-# Optional live generate on Apple Silicon (loads the default model)
-OZEK_LIVE=1 python -m unittest tests.test_live -v
-```
-
-CI installs **PyYAML only** and runs `test_unit.py` on Python 3.11–3.13. It does **not** install MLX or download models (those need a Mac).
+Ozek loads with `trust_remote_code=True` so LLM-jp's custom tokenizer works without a prompt.
 
 ## Performance (Apple M2 Pro, 16 GB)
 
-Single-stream, warm-ish runs on one machine. Quantization, chat templates, and sampler defaults differ across stacks — treat this as orientation.
+Single stream, warm runs on one machine; quantization, templates and samplers differ across stacks — treat as orientation. Short prompt, `max_tokens=64`, thinking off.
 
-Workload: short prompt, `max_tokens=64`, thinking **off**.  
-Model family: **Qwen2.5-3B Instruct**, 4-bit / Q4-class.
-
-| Runtime | Backend | generation tok/s | decode tok/s (wall) | TTFT | Peak mem |
+| Model | Runtime | generation tok/s | decode tok/s (wall) | TTFT | Peak mem |
 |---|---|---:|---:|---:|---:|
-| **Ozek** | MLX (`mlx-lm`) | **78.5** | **73.3** | 0.58 s | 1.93 GB |
-| Ollama | llama.cpp Metal (`qwen2.5:3b`) | 70.4 | 67.2 | **0.30 s** | — |
+| Qwen2.5-3B 4-bit | **Ozek** (MLX) | **78.5** | **73.3** | 0.58 s | 1.93 GB |
+| | Ollama (llama.cpp Metal) | 70.4 | 67.2 | **0.30 s** | — |
+| Qwen3.5-9B 4-bit | **Ozek** (MLX) | **~35** | **~35** | | |
+| | Ollama | ~25 | ~26 | | |
 
-On this 3B run Ozek leads generation throughput; Ollama has lower TTFT (0.30 s vs 0.58 s).
+## Development
 
-Larger check (**Qwen3.5-9B**, 4-bit, thinking off):
+```bash
+# Offline tests (CI runs these on Python 3.11–3.13 with PyYAML only — no MLX, no downloads)
+python -m unittest discover -s tests -p 'test_unit.py'
+python -m unittest discover -s tests -p 'test_admin.py'
 
-| Runtime | generation tok/s | decode tok/s (wall) |
-|---|---:|---:|
-| **Ozek (MLX)** | **~35** | **~35** |
-| Ollama | ~25 | ~26 |
+# Live generate on Apple Silicon (loads the default model)
+OZEK_LIVE=1 python -m unittest tests.test_live -v
+
+# Web UI (Vue 3 + Vite, Node 18+)
+cd webui && npm install
+npm run dev     # http://localhost:5173/ui/ — proxies /api and /v1 to :8787 (override with OZEK_URL)
+npm run build   # writes ozek/webui_dist (committed, so pip installs need no Node)
+```
+
+**Status:** alpha, `0.2.0`.
 
 ## License
 

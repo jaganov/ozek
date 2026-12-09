@@ -21,6 +21,9 @@ server:
   host: 127.0.0.1
   port: 8787
 
+# Where the web UI downloads / converts models (relative → this file's folder).
+# models_dir: ~/Models
+
 presets:
   summarize:
     system: >
