@@ -308,6 +308,9 @@ class ConfigStore:
     def _data(self) -> dict[str, Any]:
         import copy
 
+        # The bundled example's demo presets must not leak into a new personal config.
+        if is_example(self.cfg.path):
+            return {}
         return copy.deepcopy(self.cfg.raw)
 
     def upsert_preset(self, name: str, body: dict[str, Any], *, old_name: Optional[str] = None) -> OzekConfig:

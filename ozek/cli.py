@@ -336,7 +336,8 @@ def main(argv: list[str] | None = None) -> int:
         prog="ozek",
         description="Ozek — thin Mac-first MLX runtime for local agents",
     )
-    sub = p.add_subparsers(dest="cmd", required=True)
+    p.epilog = "Start the server + web UI with: ozek-server --open"
+    sub = p.add_subparsers(dest="cmd")
 
     g = sub.add_parser("generate", help="load (if needed) and generate")
     g.add_argument("--prompt", required=True)
@@ -378,6 +379,9 @@ def main(argv: list[str] | None = None) -> int:
     c.set_defaults(func=cmd_cancel)
 
     args = p.parse_args(argv)
+    if args.cmd is None:
+        p.print_help()
+        return 0
     return args.func(args)
 
 

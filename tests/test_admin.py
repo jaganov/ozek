@@ -233,6 +233,16 @@ class TestConfigStore(unittest.TestCase):
             store = ConfigStore(load_config(example))
             self.assertEqual(store.path, user_config_path())
 
+    def test_first_save_does_not_copy_example_presets(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as d:
+            target = Path(d) / "ozek.yml"
+            with mock.patch("ozek.admin.config_store.user_config_path", return_value=target):
+                cfg = ConfigStore(load_config(bundled_example_path())).upsert_preset("mine", {"temperature": 0.3})
+            self.assertEqual(cfg.path, target)
+            self.assertEqual(list(cfg.presets), ["mine"])
+
     def test_bundled_templates_and_init(self) -> None:
         import contextlib
         import io

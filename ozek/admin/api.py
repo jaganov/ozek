@@ -325,6 +325,10 @@ class AdminAPI:
         self._set_config(self.store.upsert_preset(str(spec["name"]), body))
         job.add_log(f"preset {spec['name']!r} saved → {self.store.path}")
         job.result["preset"] = spec["name"]
+        if not (self.cfg.default_model or self.cfg.default_profile):
+            # first model: make it what the server loads at start
+            self._set_config(self.store.update_settings({"default_model": model_ref}))
+            job.add_log(f"default_model → {model_ref}")
 
     def start_download(self, body, q, m) -> dict[str, Any]:
         ref = str(body.get("repo_id") or "")

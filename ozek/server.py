@@ -597,11 +597,16 @@ def main(argv: list[str] | None = None) -> None:
 
     # First run (only the bundled example config): don't pull a default model from the
     # Hub unasked; the UI offers "Add model" instead. /v1 still loads lazily on demand.
-    first_run = _UI_ENABLED and is_example(_CONFIG.path) and not (args.model or args.profile)
+    explicit = bool(args.model or args.profile)
+    first_run = _UI_ENABLED and is_example(_CONFIG.path) and not explicit
+    # With the UI, preload only a model the config actually names (no silent Qwen fallback).
+    no_default = _UI_ENABLED and not (explicit or _CONFIG.default_model or _CONFIG.default_profile)
 
     preload_id: Optional[str] = None
     if first_run and not args.no_preload:
         log("no personal config yet — add a model in the web UI (or run: ozek init)")
+    elif no_default and not args.no_preload:
+        log("no default_model in config — load a preset from the web UI")
     elif not args.no_preload:
         model, profile = resolve_model_from_config(
             _CONFIG, model=args.model, profile=args.profile
